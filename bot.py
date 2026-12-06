@@ -128,8 +128,11 @@ def fetch_tavily_businesses():
             contact_text = title + " " + content
             email_match = re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", contact_text)
             telegram_match = re.search(r"(?:https?://)?(?:t\.me|telegram\.me)/([A-Za-z0-9_]{5,})", contact_text)
-            phone_match = re.search(r"(?<!\d)(?:\+?\d[\d\s().-]{7,}\d)(?!\d)", contact_text)
-            phone_number = normalize_phone(phone_match.group(0)) if phone_match else None
+            phone_number = None
+            for phone_candidate in re.findall(r"(?<!\d)\+?\d(?:[\s().-]*\d){8,14}(?!\d)", contact_text):
+                phone_number = normalize_phone(phone_candidate)
+                if phone_number:
+                    break
             found[key] = {
                 "name": name[:100],
                 "address": "Краснодар (адрес уточнить)",
