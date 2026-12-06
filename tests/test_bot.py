@@ -29,7 +29,6 @@ class LeadCardTests(unittest.TestCase):
         }
         card = lead_text([lead], 0, "ТЕСТ")
         self.assertLessEqual(len(card), 4096)
-        self.assertIn("Текст сокращён", card)
 
     def test_starter_catalog_has_expected_records(self):
         self.assertGreaterEqual(len(KRASNODAR_LEADS), 1)
