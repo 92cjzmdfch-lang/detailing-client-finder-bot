@@ -45,14 +45,14 @@ LAST_REFRESH = 0.0
 REFRESH_COOLDOWN_SECONDS = 120
 DEMO_SITE_URL = "https://detailing-studio-demo.onrender.com"
 PROPOSAL_TEXT = (
-    "Здравствуйте!\\n\\n"
+    "Здравствуйте!\n\n"
     "Мы занимаемся графикой и созданием сайтов под автобизнес: детейлинг-студии, "
-    "автомойки, PDR-мастерские и другие автомобильные направления.\\n\\n"
+    "автомойки, PDR-мастерские и другие автомобильные направления.\n\n"
     "Можем разработать для вас индивидуальное решение с современным дизайном, "
-    "презентацией услуг, фотографиями работ, ценами и удобной формой записи клиентов.\\n\\n"
-    "Посмотрите пример сайта:\\n" + DEMO_SITE_URL + "\\n\\n"
+    "презентацией услуг, фотографиями работ, ценами и удобной формой записи клиентов.\n\n"
+    "Посмотрите пример сайта:\n" + DEMO_SITE_URL + "\n\n"
     "Если вам интересно, подготовим индивидуальное предложение с концепцией дизайна "
-    "и стоимостью работ.\\n\\n"
+    "и стоимостью работ.\n\n"
     "Будем рады сотрудничеству!"
 )
 
@@ -186,9 +186,9 @@ def check_business_website(lead):
     known_site = lead.get("website")
     if known_site:
         return {
-            "status": "Сайт указан в OpenStreetMap",
+            "status": "Возможный собственный сайт найден",
             "website": known_site,
-            "evidence": "Адрес сайта присутствует в OpenStreetMap; принадлежность компании стоит перепроверить.",
+            "evidence": "В карточке указан отдельный домен; принадлежность компании стоит перепроверить.",
         }
 
     query_parts = [lead["name"], "Краснодар"]
@@ -324,7 +324,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Привет! Это DETAILING CLIENT FINDER.\n\n"
         "Ищем детейлинг-студии, которым может подойти создание или улучшение сайта. "
         "Начинаем с Краснодара.\n\n"
-        "Кнопка обновления выполняет новый поиск по открытой карте OpenStreetMap. "
+        "Кнопка обновления ищет компании в открытых веб-источниках. "
         "Покрытие карты неполное, поэтому результаты нужно проверять."
     )
     await update.effective_message.reply_text(text, reply_markup=main_menu())
@@ -360,7 +360,7 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             LIVE_LEADS = results
             LAST_REFRESH = time.time()
         except Exception:
-            logger.exception("Refresh failed during OSM/Tavily lookup")
+            logger.exception("Refresh failed during Tavily lookup")
             await query.edit_message_text(
                 "Не удалось обновить список. Проверь Logs в Render: там указано, какой внешний источник недоступен. "
                 "Попробуй позже или открой стартовый каталог.",
@@ -370,7 +370,7 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         if not LIVE_LEADS:
             await query.edit_message_text(
-                "По текущим тегам в OpenStreetMap не нашлось подходящих записей. "
+                "В поисковой выдаче не нашлось подходящих записей. "
                 "Это не означает, что в Краснодаре нет студий: не все компании отмечены на карте.",
                 reply_markup=main_menu(),
             )
@@ -426,10 +426,10 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 if not contact_lines:
                     contact_lines.append("Контакты для отправки пока не найдены. Проверь источник и добавь опубликованный рабочий контакт вручную.")
                 await query.edit_message_text(
-                    "📝 ЧЕРНОВИК ДЛЯ " + lead["name"] + "\\n\\n" +
-                    PROPOSAL_TEXT + "\\n\\n" +
-                    "Контакты:\\n" + "\\n".join(contact_lines) +
-                    "\\n\\nОтправка не выполняется автоматически. Проверь адресата и отправь сообщение самостоятельно.",
+                    "📝 ЧЕРНОВИК ДЛЯ " + lead["name"] + "\n\n" +
+                    PROPOSAL_TEXT + "\n\n" +
+                    "Контакты:\n" + "\n".join(contact_lines) +
+                    "\n\nОтправка не выполняется автоматически. Проверь адресата и отправь сообщение самостоятельно.",
                     reply_markup=proposal_keyboard(lead),
                     disable_web_page_preview=False,
                 )
@@ -459,23 +459,33 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except (ValueError, IndexError):
             index = -1
         try:
+            chat_id = query.message.chat_id
             if 0 <= index < len(LIVE_LEADS):
-                await query.message.reply_text(
-                    lead_text(LIVE_LEADS, index, "ПОИСК — КРАСНОДАР"),
+                card = lead_text(LIVE_LEADS, index, "ПОИСК — КРАСНОДАР")
+                if len(card) > 3900:
+                    card = card[:3850] + "\\n\\nТекст сокращён. Открой источник для подробностей."
+                await context.bot.send_message(
+                    chat_id=chat_id,
+                    text=card,
                     reply_markup=lead_card_keyboard(index, len(LIVE_LEADS), "live", "live:list", LIVE_LEADS[index]),
                     disable_web_page_preview=True,
                 )
             else:
-                await query.message.reply_text(
-                    "Карточка не найдена. Нажми «Обновить список студий» и попробуй ещё раз.",
+                await context.bot.send_message(
+                    chat_id=chat_id,
+                    text="Карточка не найдена. Обнови список студий и попробуй ещё раз.",
                     reply_markup=main_menu(),
                 )
         except Exception:
-            logger.exception("Failed to open live lead card: index=%s, total=%s", index, len(LIVE_LEADS))
-            await query.message.reply_text(
-                "Не удалось показать карточку. Ошибка записана в Logs Render. Попробуй открыть список ещё раз.",
-                reply_markup=main_menu(),
-            )
+            logger.exception("Failed to open live lead card: index=%s, total=%s, leads=%s", index, len(LIVE_LEADS))
+            try:
+                await context.bot.send_message(
+                    chat_id=query.message.chat_id,
+                    text="Не удалось отправить карточку. Подробности ошибки сохранены в Render Logs.",
+                    reply_markup=main_menu(),
+                )
+            except Exception:
+                logger.exception("Failed to send card error notification")
         return
 
     if data.startswith("krd:"):
