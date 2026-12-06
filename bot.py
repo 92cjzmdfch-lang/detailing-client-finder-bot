@@ -320,7 +320,9 @@ def proposal_keyboard(lead):
         body = urllib.parse.quote(PROPOSAL_TEXT)
         rows.append([InlineKeyboardButton("✉️ Отправить предложение по email", url=f"mailto:{email}?subject={subject}&body={body}")])
     if telegram:
-        rows.append([InlineKeyboardButton("💬 Написать клиенту в Telegram", url=telegram)])
+        # Open the public Telegram contact with the proposal prefilled as a draft.
+        telegram_url = telegram + ("&" if "?" in telegram else "?") + "text=" + urllib.parse.quote(PROPOSAL_TEXT)
+        rows.append([InlineKeyboardButton("💬 Открыть чат с готовым предложением", url=telegram_url)])
     rows.append([InlineKeyboardButton("📋 Скопировать текст предложения", callback_data=f"proposalcopy:{prefix}:{index}")])
     rows.append([InlineKeyboardButton("⬅️ Назад к карточке", callback_data=f"proposalback:{prefix}:{index}")])
     return InlineKeyboardMarkup(rows)
@@ -462,7 +464,7 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     "📝 ЧЕРНОВИК ДЛЯ " + lead["name"] + "\n\n" +
                     PROPOSAL_TEXT + "\n\n" +
                     "Контакты:\n" + "\n".join(contact_lines) +
-                    "\n\nОтправка не выполняется автоматически. Проверь адресата и отправь сообщение самостоятельно.",
+                    "\n\nНажми кнопку открытия Telegram: чат откроется с подготовленным текстом. Проверь адресата и нажми «Отправить» в Telegram. Бот не может первым отправлять личные сообщения незнакомым пользователям.",
                     reply_markup=proposal_keyboard(lead),
                     disable_web_page_preview=False,
                 )
