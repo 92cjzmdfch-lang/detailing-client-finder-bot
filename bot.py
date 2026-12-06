@@ -304,7 +304,7 @@ def pager_keyboard(index, total, prefix, back_callback):
 
 
 def lead_card_keyboard(index, total, prefix, back_callback, lead):
-    keyboard = pager_keyboard(index, total, prefix, back_callback).inline_keyboard
+    keyboard = [list(row) for row in pager_keyboard(index, total, prefix, back_callback).inline_keyboard]
     keyboard.insert(0, [InlineKeyboardButton("📝 Подготовить предложение", callback_data=f"proposal:{prefix}:{index}")])
     return InlineKeyboardMarkup(keyboard)
 
