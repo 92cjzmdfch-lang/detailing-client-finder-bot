@@ -202,8 +202,8 @@ def check_business_website(lead):
             directory_hits.append(url)
             continue
         name_match = any(token in combined for token in name_tokens)
-        phone_digits = re.sub(r"\\D", "", phone)
-        result_digits = re.sub(r"\\D", "", combined)
+        phone_digits = re.sub(r"\D", "", phone)
+        result_digits = re.sub(r"\D", "", combined)
         phone_match = len(phone_digits) >= 7 and phone_digits[-7:] in result_digits
         if name_match or phone_match:
             candidates.append(url)
