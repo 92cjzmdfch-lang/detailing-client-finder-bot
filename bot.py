@@ -70,7 +70,8 @@ def fetch_osm_studios():
     query = f"""
     [out:json][timeout:25];
     (
-      nwr["name"~"детейл|детейлинг|detailing|оклейк|автостуд",i]({KRASNODAR_BBOX});
+      nwr["name"~"детейл|детейлинг|detailing|оклейк|автостуд|автомойк|мойк|pdr|вмятин",i]({KRASNODAR_BBOX});
+      nwr["amenity"="car_wash"]({KRASNODAR_BBOX});
     );
     out center tags;
     """
