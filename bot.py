@@ -77,16 +77,16 @@ def main_menu():
 
 
 def fetch_tavily_businesses():
-    """Discover candidate businesses directly through Tavily, without depending on Overpass."""
+    """Find only real car-care businesses from focused, city-specific searches."""
     api_key = os.environ.get("TAVILY_API_KEY")
     if not api_key:
         raise RuntimeError("TAVILY_API_KEY is not configured")
 
     queries = [
-        "детейлинг студия Краснодар телефон адрес",
-        "автомойка Краснодар телефон адрес",
-        "PDR удаление вмятин без покраски Краснодар телефон",
-        "центр автостайлинга оклейка автомобилей Краснодар контакты",
+        "детейлинг студия Краснодар полировка кузова керамика адрес телефон -обучение -вакансии",
+        "автомойка Краснодар ручная мойка детейлинг адрес телефон -оборудование -вакансии",
+        "PDR Краснодар удаление вмятин без покраски мастерская телефон адрес",
+        "удаление вмятин без покраски Краснодар мастер PDR контакты",
     ]
     found = {}
     for query_text in queries:
@@ -94,8 +94,9 @@ def fetch_tavily_businesses():
             "api_key": api_key,
             "query": query_text,
             "search_depth": "basic",
-            "max_results": 8,
+            "max_results": 10,
             "include_answer": False,
+            "country": "russia",
         }
         request = urllib.request.Request(
             "https://api.tavily.com/search",
@@ -116,42 +117,87 @@ def fetch_tavily_businesses():
             if not host:
                 continue
 
-            # Search result title is only a lead clue, not proof that it is a business.
-            name = re.split(r"\s+[|—–-]\s+|:", title, maxsplit=1)[0].strip()
-            if len(name) < 3:
-                continue
-            key = (name.casefold(), host)
-            if key in found:
+            combined = (title + " " + content).lower()
+            category = classify_auto_business(title, content)
+            if not category or is_generic_listing_title(title):
                 continue
 
-            is_directory = is_directory_or_social(url)
-            contact_text = title + " " + content
-            email_match = re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", contact_text)
-            telegram_match = re.search(r"(?:https?://)?(?:t\.me|telegram\.me)/([A-Za-z0-9_]{5,})", contact_text)
+            # Use business-specific directory/social cards as discovery sources.
+            # A company's own domain is not a prospect without a website.
+            if not is_directory_or_social(url):
+                continue
+
+            name = extract_business_name(title)
+            if not name or len(name) < 3:
+                continue
+            key = re.sub(r"[^a-zа-я0-9]", "", name.casefold())
+            if len(key) < 3:
+                continue
+
+            email_match = re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", combined)
+            telegram_match = re.search(r"(?:https?://)?(?:t\.me|telegram\.me)/([A-Za-z0-9_]{5,})", combined)
             phone_number = None
-            for phone_candidate in re.findall(r"(?<!\d)\+?\d(?:[\s().-]*\d){8,14}(?!\d)", contact_text):
+            for phone_candidate in re.findall(r"(?<!\d)\+?\d(?:[\s().-]*\d){8,14}(?!\d)", title + " " + content):
                 phone_number = normalize_phone(phone_candidate)
                 if phone_number:
                     break
-            found[key] = {
+
+            lead = {
                 "name": name[:100],
-                "address": "Краснодар (адрес уточнить)",
+                "category": category,
+                "address": extract_krasnodar_address(title + " " + content),
                 "phone": phone_number or "Искать в карточке источника",
-                "website": None if is_directory else url,
-                "note": (content[:350] if content else "Кандидат найден в поисковой выдаче; проверить, что это действующая компания."),
+                "website": None,
+                "note": content[:500] if content else "Найден профиль компании в открытом каталоге.",
                 "source": url,
                 "email": email_match.group(0) if email_match else None,
                 "telegram": ("https://t.me/" + telegram_match.group(1)) if telegram_match else None,
-                "site_status": "Проверить вручную" if is_directory else "Возможный собственный сайт найден",
-                "site_evidence": (
-                    "Найден профиль/каталог/соцсеть, это не собственный сайт."
-                    if is_directory else
-                    "Поисковая выдача содержит отдельный домен; проверить принадлежность компании."
-                ),
+                "site_status": "Проверяется",
+                "site_evidence": "Профиль найден в каталоге/соцсети; отдельный сайт ещё проверяется.",
             }
+            previous = found.get(key)
+            if not previous or (not previous.get("phone") and phone_number):
+                found[key] = lead
 
-    return list(found.values())[:30]
+    return list(found.values())[:20]
 
+
+def classify_auto_business(title, content):
+    text = (title + " " + content).lower()
+    if re.search(r"\b(pdr|пдр|удален\w*\s+вмятин\w*|без\s+покраск\w*|беспокрасочн\w*)", text):
+        return "PDR"
+    if re.search(r"\b(детейлинг|детейлингов\w*|detailing|керамик\w*|полировк\w*\s+(?:кузов\w*|авто))", text):
+        return "Детейлинг"
+    if re.search(r"\b(автомойк\w*|автомоечн\w*|мойк\w*\s+автомобил\w*|ручн\w*\s+мойк\w*)", text):
+        return "Автомойка"
+    return None
+
+
+def is_generic_listing_title(title):
+    value = title.lower().strip()
+    patterns = (
+        r"^(?:автомойки|детейлинг(?:-студии)?|pdr|удаление вмятин).{0,45}(?:краснодар|список|каталог|рейтинг|рядом)",
+        r"^(?:топ|лучшие|список|каталог|рейтинг|отзывы|адреса и телефоны)\b",
+        r"^(?:услуги|объявления|вакансии|обучение|оборудование)\b",
+    )
+    return any(re.search(pattern, value) for pattern in patterns)
+
+
+def extract_business_name(title):
+    value = re.split(r"\s+[|—–]\s+|:\s+", title, maxsplit=1)[0].strip()
+    value = re.sub(r"\s*[-–—]\s*(?:Краснодар|официальный сайт|телефон|адрес).*$", "", value, flags=re.I).strip()
+    if len(value) > 90:
+        return ""
+    return value
+
+
+def extract_krasnodar_address(text):
+    match = re.search(
+        r"(?:г\\.?\\s*)?Краснодар[, ]{1,5}(?:ул\\.?|улица|проспект|пр-т|пер\\.?|переулок|ш\\.?|шоссе)[^.;\\n]{3,90}",
+        text,
+        flags=re.I,
+    )
+    return match.group(0).strip()[:180] if match else "Краснодар (адрес уточнить)"
 
 DIRECTORY_DOMAINS = {
     "2gis.ru", "yandex.ru", "maps.yandex.ru", "google.com", "google.ru",
@@ -188,82 +234,61 @@ def tavily_search(query):
 
 
 def check_business_website(lead):
-    known_site = lead.get("website")
-    if known_site:
-        return {
-            "status": "Возможный собственный сайт найден",
-            "website": known_site,
-            "evidence": "В карточке указан отдельный домен; принадлежность компании стоит перепроверить.",
+    """Search specifically for a standalone company domain; directories are not websites."""
+    phone = normalize_phone(lead.get("phone"))
+    query = '"' + lead["name"] + '" Краснодар'
+    if phone:
+        query += " " + phone
+    query += " официальный сайт"
+    results = tavily_search(query)
+    distinctive_tokens = [
+        token for token in re.findall(r"[a-zа-я0-9]+", lead["name"].lower())
+        if len(token) >= 4 and token not in {
+            "детейлинг", "автомойка", "авто", "студия", "центр", "краснодар",
+            "сервис", "мойка", "pdr", "детейлинговый",
         }
-
-    query_parts = [lead["name"], "Краснодар"]
-    phone = lead.get("phone", "")
-    if phone and "не указан" not in phone.lower():
-        query_parts.append(phone)
-    results = tavily_search(" ".join(query_parts) + " официальный сайт")
-    candidates = []
-    directory_hits = []
-    name_tokens = [x.lower() for x in re.findall(r"[a-zа-я0-9]+", lead["name"]) if len(x) > 2]
-
+    ]
     for item in results:
         url = item.get("url", "")
-        if not url:
+        if not url or is_directory_or_social(url):
             continue
-        title = item.get("title", "")
-        content = item.get("content", "")
-        combined = (title + " " + content).lower()
-        if is_directory_or_social(url):
-            directory_hits.append(url)
-            continue
-        name_match = any(token in combined for token in name_tokens)
-        phone_digits = re.sub(r"\D", "", phone)
+        combined = (item.get("title", "") + " " + item.get("content", "")).lower()
+        name_match = any(token in combined for token in distinctive_tokens)
         result_digits = re.sub(r"\D", "", combined)
-        phone_match = len(phone_digits) >= 7 and phone_digits[-7:] in result_digits
+        phone_digits = re.sub(r"\D", "", phone or "")
+        phone_match = len(phone_digits) >= 10 and phone_digits[-10:] in result_digits
         if name_match or phone_match:
-            candidates.append(url)
-
-    if candidates:
-        unique = list(dict.fromkeys(candidates))
-        return {
-            "status": "Возможный собственный сайт найден",
-            "website": unique[0],
-            "evidence": "Поиск нашёл домен с совпадением по названию или телефону. Нужна ручная проверка.",
-        }
-    if directory_hits:
-        return {
-            "status": "Собственный сайт не найден",
-            "website": None,
-            "evidence": "В результатах обнаружены только каталоги/соцсети; отдельный сайт не найден в проверенных результатах.",
-        }
+            return {
+                "status": "Собственный сайт найден",
+                "website": url,
+                "evidence": "Найден отдельный домен с совпадением по названию или телефону; компания исключается из списка лидов.",
+            }
     return {
         "status": "Собственный сайт не найден",
         "website": None,
-        "evidence": "Отдельный сайт не найден в результатах поисковой проверки. Это не доказывает его отсутствие.",
+        "evidence": "Проверены поисковые результаты по названию компании и телефону; отдельный домен не найден. Это не абсолютная гарантия отсутствия сайта.",
     }
 
 
 def enrich_leads_with_website_check(leads):
+    """Only return leads whose standalone website check completed and found no site."""
     checked = []
-    # Ограничиваем число запросов за одно нажатие, чтобы не расходовать кредиты без необходимости.
-    for lead in leads[:12]:
+    for lead in leads[:20]:
         item = dict(lead)
         try:
             result = check_business_website(item)
+            if result["status"] != "Собственный сайт не найден":
+                continue
             item["site_status"] = result["status"]
-            item["website"] = result["website"]
+            item["website"] = None
             item["site_evidence"] = result["evidence"]
+            item["note"] = (item.get("note", "") + " Категория: " + item.get("category", "не определена") + ".").strip()
+            checked.append(item)
         except Exception as exc:
             logger.warning("Website check failed for %s: %s", item.get("name"), exc)
-            item["site_status"] = "Проверить вручную"
-            item["site_evidence"] = "Поисковая проверка не завершилась; сайт не считается отсутствующим."
-        checked.append(item)
-    for lead in leads[12:]:
-        item = dict(lead)
-        item["site_status"] = "Проверить вручную"
-        item["site_evidence"] = "Не проверено в этом обновлении."
-        checked.append(item)
+            # Do not show an unverified business as a no-website lead.
+            continue
     return checked
-
 
 def lead_text(leads, index, title):
     """Build a Telegram-safe card even when a search provider omits fields."""
