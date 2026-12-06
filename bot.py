@@ -337,13 +337,15 @@ def proposal_keyboard(lead):
         body = urllib.parse.quote(PROPOSAL_TEXT)
         rows.append([InlineKeyboardButton("✉️ Отправить предложение по email", url=f"mailto:{email}?subject={subject}&body={body}")])
     if telegram:
-        rows.append([InlineKeyboardButton("💬 Открыть контакт в Telegram", url=telegram)])
+        # Open Telegram username chat with the proposal prefilled.
+        telegram_url = telegram + ("&" if "?" in telegram else "?") + "text=" + urllib.parse.quote(PROPOSAL_TEXT)
+        rows.append([InlineKeyboardButton("✈️ Открыть Telegram и написать", url=telegram_url)])
     phone = normalize_phone(lead.get("phone"))
     if phone:
+        # Telegram resolves phone numbers only when the person's privacy settings allow it.
         phone_digits = phone.lstrip("+")
-        wa_url = "https://wa.me/" + phone_digits + "?text=" + urllib.parse.quote(PROPOSAL_TEXT)
-        rows.append([InlineKeyboardButton("🟢 Открыть чат и написать клиенту", url=wa_url)])
-        rows.append([InlineKeyboardButton("📞 Позвонить клиенту", url="tel:" + phone)])
+        telegram_phone_url = "https://t.me/+" + phone_digits + "?text=" + urllib.parse.quote(PROPOSAL_TEXT)
+        rows.append([InlineKeyboardButton("✈️ Открыть Telegram по номеру и написать", url=telegram_phone_url)])
     source = lead.get("source")
     if source and str(source).startswith(("https://", "http://")):
         rows.append([InlineKeyboardButton("🔎 Открыть источник и контакты", url=source)])
