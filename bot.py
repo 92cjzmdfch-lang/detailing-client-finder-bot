@@ -313,13 +313,16 @@ def proposal_keyboard(lead):
     rows = []
     email = lead.get("email")
     telegram = lead.get("telegram")
+    prefix = lead.get("_prefix", "live")
+    index = lead.get("_index", 0)
     if email:
         subject = urllib.parse.quote("Предложение по созданию сайта")
         body = urllib.parse.quote(PROPOSAL_TEXT)
-        rows.append([InlineKeyboardButton("✉️ Открыть письмо", url=f"mailto:{email}?subject={subject}&body={body}")])
+        rows.append([InlineKeyboardButton("✉️ Отправить предложение по email", url=f"mailto:{email}?subject={subject}&body={body}")])
     if telegram:
-        rows.append([InlineKeyboardButton("💬 Открыть Telegram", url=telegram)])
-    rows.append([InlineKeyboardButton("⬅️ Назад к карточке", callback_data=f"proposalback:{lead.get('_prefix', 'live')}:{lead.get('_index', 0)}")])
+        rows.append([InlineKeyboardButton("💬 Написать клиенту в Telegram", url=telegram)])
+    rows.append([InlineKeyboardButton("📋 Скопировать текст предложения", callback_data=f"proposalcopy:{prefix}:{index}")])
+    rows.append([InlineKeyboardButton("⬅️ Назад к карточке", callback_data=f"proposalback:{prefix}:{index}")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -397,6 +400,24 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 [InlineKeyboardButton("🏠 Главное меню", callback_data="home")],
             ]),
         )
+        return
+
+    if data.startswith("proposalcopy:"):
+        parts = data.split(":")
+        if len(parts) == 3:
+            prefix, raw_index = parts[1], parts[2]
+            source_leads = LIVE_LEADS if prefix == "live" else KRASNODAR_LEADS if prefix == "krd" else []
+            try:
+                index = int(raw_index)
+            except ValueError:
+                index = -1
+            if 0 <= index < len(source_leads):
+                await query.message.reply_text(
+                    "📋 ТЕКСТ ДЛЯ КОПИРОВАНИЯ\n\n" + PROPOSAL_TEXT
+                )
+                await query.answer("Текст отправлен отдельным сообщением")
+                return
+        await query.answer("Не удалось найти предложение", show_alert=True)
         return
 
     if data.startswith("proposalback:"):
