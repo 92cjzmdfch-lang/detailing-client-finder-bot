@@ -1,7 +1,12 @@
 import asyncio
+import json
 import logging
 import os
+import re
 import threading
+import time
+import urllib.parse
+import urllib.request
 
 from flask import Flask
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
@@ -20,91 +25,25 @@ logger = logging.getLogger(__name__)
 
 web = Flask(__name__)
 
-# Public business details gathered from open business listings and company websites.
-# "Website not confirmed" means it was not verified during this initial check,
-# not that the business definitely has no website.
+# Curated starter list. These records are not refreshed automatically.
 KRASNODAR_LEADS = [
-    {
-        "name": "Jam Car Studio",
-        "address": "Краснодар, ул. Старокубанская, 98",
-        "phone": "+7 861 204-40-26",
-        "website": None,
-        "note": "Сайт пока не подтверждён. Проверить наличие собственного сайта и актуальность контактов.",
-        "source": "Открытая карточка организации",
-    },
-    {
-        "name": "Miart Detailing",
-        "address": "Краснодар, ул. Северная, 147",
-        "phone": "+7 918 371-80-00",
-        "website": None,
-        "note": "Сайт пока не подтверждён. Проверить наличие собственного сайта и актуальность контактов.",
-        "source": "Открытая карточка организации",
-    },
-    {
-        "name": "AutoSfera",
-        "address": "Краснодар, ул. им. Братьев Игнатовых, 60",
-        "phone": "+7 995 003-99-33",
-        "website": None,
-        "note": "Сайт пока не подтверждён. Нужно проверить профиль и контакты перед обращением.",
-        "source": "Открытая карточка организации",
-    },
-    {
-        "name": "GOODWOOD",
-        "address": "Краснодар, ул. им. Братьев Игнатовых, 182",
-        "phone": "+7 938 504-44-40",
-        "website": None,
-        "note": "Сайт пока не подтверждён. Проверить, есть ли отдельный сайт студии.",
-        "source": "Открытая карточка организации",
-    },
-    {
-        "name": "Estet Detailing",
-        "address": "Краснодар, ул. Красных Партизан, 4/3",
-        "phone": "+7 989 808-30-28",
-        "website": "https://estetdetailing.ru/",
-        "note": "Сайт найден. Возможный интерес — обновление структуры, портфолио и конверсионных блоков; требуется ручная оценка.",
-        "source": "Открытая карточка организации и сайт",
-    },
-    {
-        "name": "Magnetic",
-        "address": "Краснодар, ул. Щорса, 50/1к1",
-        "phone": "+7 999 639-55-33",
-        "website": "https://magnetic-krd.ru/",
-        "note": "Сайт найден. Возможный интерес — улучшение сайта; телефон стоит перепроверить перед контактом.",
-        "source": "Официальный сайт студии",
-    },
-    {
-        "name": "Pride Detailing",
-        "address": "Краснодар, ул. Северная, 135/1",
-        "phone": "+7 993 444-44-47",
-        "website": "https://detailing-krasnodar.ru/",
-        "note": "Сайт найден. Можно оценить качество подачи услуг и предложить конкретные улучшения, если они действительно нужны.",
-        "source": "Официальный сайт студии",
-    },
-    {
-        "name": "SYNDICATE",
-        "address": "Краснодар, 2-й Лиговский проезд, 1",
-        "phone": "+7 989 828-88-18",
-        "website": "https://syndicatedetailing.ru/",
-        "note": "Сайт найден. Перед предложением нужна ручная оценка: у студии уже есть развитое онлайн-представительство.",
-        "source": "Официальный сайт студии",
-    },
-    {
-        "name": "GZ STUDIO",
-        "address": "Краснодар, ул. Переяславская, 60",
-        "phone": "+7 995 321-20-00",
-        "website": "https://gz-studio.ru/",
-        "note": "Сайт найден. Проверить мобильную версию и удобство записи, прежде чем готовить предложение.",
-        "source": "Официальный сайт студии",
-    },
-    {
-        "name": "062 Detailing",
-        "address": "Краснодар, ул. Темрюкская, 28",
-        "phone": "+7 918 118-55-32",
-        "website": "https://062dtl.ru/",
-        "note": "Сайт найден. Студия уже использует онлайн-запись; возможный интерес — только после конкретного аудита.",
-        "source": "Официальный сайт студии",
-    },
+    {"name": "Jam Car Studio", "address": "Краснодар, ул. Старокубанская, 98", "phone": "+7 861 204-40-26", "website": None, "note": "Сайт пока не подтверждён; проверить вручную.", "source": "Стартовый открытый каталог"},
+    {"name": "Miart Detailing", "address": "Краснодар, ул. Северная, 147", "phone": "+7 918 371-80-00", "website": None, "note": "Сайт пока не подтверждён; проверить вручную.", "source": "Стартовый открытый каталог"},
+    {"name": "AutoSfera", "address": "Краснодар, ул. им. Братьев Игнатовых, 60", "phone": "+7 995 003-99-33", "website": None, "note": "Проверить наличие собственного сайта и актуальность контактов.", "source": "Стартовый открытый каталог"},
+    {"name": "GOODWOOD", "address": "Краснодар, ул. им. Братьев Игнатовых, 182", "phone": "+7 938 504-44-40", "website": None, "note": "Проверить, есть ли отдельный сайт студии.", "source": "Стартовый открытый каталог"},
+    {"name": "Estet Detailing", "address": "Краснодар, ул. Красных Партизан, 4/3", "phone": "+7 989 808-30-28", "website": "https://estetdetailing.ru/", "note": "Сайт найден; возможный интерес — только после ручной оценки.", "source": "Стартовый открытый каталог"},
+    {"name": "Magnetic", "address": "Краснодар, ул. Щорса, 50/1к1", "phone": "+7 999 639-55-33", "website": "https://magnetic-krd.ru/", "note": "Сайт найден; контакты стоит перепроверить.", "source": "Стартовый открытый каталог"},
+    {"name": "Pride Detailing", "address": "Краснодар, ул. Северная, 135/1", "phone": "+7 993 444-44-47", "website": "https://detailing-krasnodar.ru/", "note": "Сайт найден; перед предложением нужна ручная оценка.", "source": "Стартовый открытый каталог"},
+    {"name": "SYNDICATE", "address": "Краснодар, 2-й Лиговский проезд, 1", "phone": "+7 989 828-88-18", "website": "https://syndicatedetailing.ru/", "note": "Сайт найден; требуется ручная оценка.", "source": "Стартовый открытый каталог"},
+    {"name": "GZ STUDIO", "address": "Краснодар, ул. Переяславская, 60", "phone": "+7 995 321-20-00", "website": "https://gz-studio.ru/", "note": "Сайт найден; проверить мобильную версию и запись.", "source": "Стартовый открытый каталог"},
+    {"name": "062 Detailing", "address": "Краснодар, ул. Темрюкская, 28", "phone": "+7 918 118-55-32", "website": "https://062dtl.ru/", "note": "Сайт найден; требуется ручная оценка.", "source": "Стартовый открытый каталог"},
 ]
+
+# Results from the latest on-demand OpenStreetMap search; kept in process memory.
+LIVE_LEADS = []
+LAST_REFRESH = 0.0
+REFRESH_COOLDOWN_SECONDS = 120
+KRASNODAR_BBOX = "45.00,38.80,45.15,39.15"
 
 
 @web.get("/")
@@ -119,46 +58,118 @@ def health_check():
 
 def main_menu():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("📍 Найти студии в Краснодаре", callback_data="krd:0")],
-        [InlineKeyboardButton("🔎 Как искать студии", callback_data="search")],
+        [InlineKeyboardButton("🔄 Обновить список студий", callback_data="refresh:krd")],
+        [InlineKeyboardButton("📍 Стартовый каталог Краснодара", callback_data="krd:0")],
+        [InlineKeyboardButton("🔎 Как работает поиск", callback_data="search")],
         [InlineKeyboardButton("ℹ️ О проекте", callback_data="about")],
     ])
 
 
-def lead_keyboard(index):
-    buttons = []
-    if index > 0:
-        buttons.append(InlineKeyboardButton("⬅️ Назад", callback_data=f"krd:{index - 1}"))
-    if index < len(KRASNODAR_LEADS) - 1:
-        buttons.append(InlineKeyboardButton("Далее ➡️", callback_data=f"krd:{index + 1}"))
-    rows = [buttons] if buttons else []
-    rows.append([InlineKeyboardButton("📋 К списку / меню", callback_data="krd:list")])
-    return InlineKeyboardMarkup(rows)
+def fetch_osm_studios():
+    """Fetch currently mapped detailing-related businesses in the Krasnodar area."""
+    query = f"""
+    [out:json][timeout:25];
+    (
+      nwr["name"~"детейл|детейлинг|detailing|оклейк|автостуд",i]({KRASNODAR_BBOX});
+    );
+    out center tags;
+    """
+    request = urllib.request.Request(
+        "https://overpass-api.de/api/interpreter",
+        data=urllib.parse.urlencode({"data": query}).encode("utf-8"),
+        headers={
+            "User-Agent": "DetailingClientFinder/1.0 (on-demand public business directory lookup)",
+            "Content-Type": "application/x-www-form-urlencoded",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=35) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+
+    leads = []
+    seen = set()
+    for element in payload.get("elements", []):
+        tags = element.get("tags", {})
+        name = tags.get("name")
+        if not name:
+            continue
+        unique_id = (element.get("type"), element.get("id"))
+        if unique_id in seen:
+            continue
+        seen.add(unique_id)
+
+        street = tags.get("addr:street", "")
+        house = tags.get("addr:housenumber", "")
+        address = " ".join(part for part in [street, house] if part)
+        if address:
+            address = "Краснодар, " + address
+        else:
+            center = element.get("center", {})
+            lat = element.get("lat", center.get("lat"))
+            lon = element.get("lon", center.get("lon"))
+            address = "Адрес не указан в OpenStreetMap"
+            if lat is not None and lon is not None:
+                address += f" (координаты: {lat}, {lon})"
+
+        phone = (
+            tags.get("contact:phone")
+            or tags.get("phone")
+            or tags.get("contact:mobile")
+            or "Телефон не указан в OpenStreetMap"
+        )
+        website = (
+            tags.get("contact:website")
+            or tags.get("website")
+            or None
+        )
+        if website and not website.startswith(("http://", "https://")):
+            website = "https://" + website
+
+        leads.append({
+            "name": name,
+            "address": address,
+            "phone": phone,
+            "website": website,
+            "note": "Новая запись из OpenStreetMap. Проверить актуальность и профиль компании вручную.",
+            "source": f"OpenStreetMap ({element.get('type')} {element.get('id')})",
+        })
+
+    leads.sort(key=lambda item: item["name"].casefold())
+    return leads[:30]
 
 
-def lead_text(index):
-    lead = KRASNODAR_LEADS[index]
-    website = lead["website"] or "Не удалось подтвердить при первичной проверке"
+def lead_text(leads, index, title):
+    lead = leads[index]
+    website = lead["website"] or "Не указан в источнике"
     return (
-        f"📍 КРАСНОДАР — потенциальный клиент {index + 1}/{len(KRASNODAR_LEADS)}\n\n"
+        f"📍 {title} — карточка {index + 1}/{len(leads)}\n\n"
         f"🏢 {lead['name']}\n"
         f"📌 {lead['address']}\n"
         f"☎️ {lead['phone']}\n"
         f"🌐 Сайт: {website}\n\n"
-        f"📝 Предварительная заметка: {lead['note']}\n\n"
+        f"📝 {lead['note']}\n\n"
         f"Источник: {lead['source']}\n"
-        "Статус: требует ручной проверки. Наличие сайта или контакта само по себе "
-        "не означает, что компании нужен новый сайт."
+        "Статус: кандидат требует ручной проверки. Отсутствие сайта в источнике "
+        "не доказывает, что у компании нет сайта."
     )
 
 
-def lead_list_text():
-    lines = ["📍 ДЕТЕЙЛИНГ-СТУДИИ КРАСНОДАРА", ""]
+def pager_keyboard(index, total, prefix, back_callback):
+    buttons = []
+    if index > 0:
+        buttons.append(InlineKeyboardButton("⬅️ Назад", callback_data=f"{prefix}:{index - 1}"))
+    if index < total - 1:
+        buttons.append(InlineKeyboardButton("Далее ➡️", callback_data=f"{prefix}:{index + 1}"))
+    rows = [buttons] if buttons else []
+    rows.append([InlineKeyboardButton("📋 К списку / меню", callback_data=back_callback)])
+    return InlineKeyboardMarkup(rows)
+
+
+def starter_list_text():
+    lines = ["📍 СТАРТОВЫЙ КАТАЛОГ — КРАСНОДАР", ""]
     for i, lead in enumerate(KRASNODAR_LEADS, start=1):
-        website_status = "сайт найден" if lead["website"] else "сайт не подтверждён"
-        lines.append(f"{i}. {lead['name']} — {website_status}")
-    lines.append("")
-    lines.append("Нажми «Открыть первую карточку», чтобы просмотреть контакты и заметки.")
+        status = "сайт указан" if lead["website"] else "сайт не подтверждён"
+        lines.append(f"{i}. {lead['name']} — {status}")
     return "\n".join(lines)
 
 
@@ -167,59 +178,136 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Привет! Это DETAILING CLIENT FINDER.\n\n"
         "Ищем детейлинг-студии, которым может подойти создание или улучшение сайта. "
         "Начинаем с Краснодара.\n\n"
-        "Каталог содержит открытые бизнес-контакты и требует ручной проверки."
+        "Кнопка обновления выполняет новый поиск по открытой карте OpenStreetMap. "
+        "Покрытие карты неполное, поэтому результаты нужно проверять."
     )
     await update.effective_message.reply_text(text, reply_markup=main_menu())
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.effective_message.reply_text(
-        "/start — открыть главное меню\n"
-        "/help — помощь"
-    )
+    await update.effective_message.reply_text("/start — главное меню\n/help — помощь")
 
 
 async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    global LIVE_LEADS, LAST_REFRESH
     query = update.callback_query
     await query.answer()
     data = query.data or ""
 
+    if data == "refresh:krd":
+        now = time.time()
+        if now - LAST_REFRESH < REFRESH_COOLDOWN_SECONDS and LIVE_LEADS:
+            await query.edit_message_text(
+                f"Недавнее обновление уже получено: найдено записей — {len(LIVE_LEADS)}. "
+                "Чтобы не перегружать открытый источник, повторный запрос доступен через 2 минуты.",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("📋 Показать результаты", callback_data="live:list")],
+                    [InlineKeyboardButton("🏠 Главное меню", callback_data="home")],
+                ]),
+            )
+            return
+
+        await query.edit_message_text("🔄 Ищу новые записи в открытой карте Краснодара. Обычно это занимает несколько секунд…")
+        try:
+            results = await asyncio.to_thread(fetch_osm_studios)
+            LIVE_LEADS = results
+            LAST_REFRESH = time.time()
+        except Exception:
+            logger.exception("OpenStreetMap refresh failed")
+            await query.edit_message_text(
+                "Не удалось обновить список: открытый источник временно не ответил. "
+                "Попробуй позже или открой стартовый каталог.",
+                reply_markup=main_menu(),
+            )
+            return
+
+        if not LIVE_LEADS:
+            await query.edit_message_text(
+                "По текущим тегам в OpenStreetMap не нашлось подходящих записей. "
+                "Это не означает, что в Краснодаре нет студий: не все компании отмечены на карте.",
+                reply_markup=main_menu(),
+            )
+            return
+
+        await query.edit_message_text(
+            f"✅ Обновление завершено. Найдено записей: {len(LIVE_LEADS)}.\n\n"
+            "Это новые результаты из OpenStreetMap, а не полный список рынка. "
+            "Открой карточки и проверь данные перед использованием.",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("📋 Показать результаты", callback_data="live:list")],
+                [InlineKeyboardButton("🏠 Главное меню", callback_data="home")],
+            ]),
+        )
+        return
+
+    if data == "live:list":
+        if not LIVE_LEADS:
+            await query.edit_message_text("Сначала нажми «Обновить список студий».", reply_markup=main_menu())
+            return
+        lines = ["🔄 РЕЗУЛЬТАТЫ ПОСЛЕДНЕГО ПОИСКА — КРАСНОДАР", ""]
+        for i, lead in enumerate(LIVE_LEADS, start=1):
+            lines.append(f"{i}. {lead['name']}")
+        await query.edit_message_text(
+            "\n".join(lines),
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("Открыть первую карточку", callback_data="live:0")],
+                [InlineKeyboardButton("🏠 Главное меню", callback_data="home")],
+            ]),
+        )
+        return
+
+    if data.startswith("live:"):
+        try:
+            index = int(data.split(":", 1)[1])
+        except ValueError:
+            index = -1
+        if 0 <= index < len(LIVE_LEADS):
+            await query.edit_message_text(
+                lead_text(LIVE_LEADS, index, "ПОИСК — КРАСНОДАР"),
+                reply_markup=pager_keyboard(index, len(LIVE_LEADS), "live", "live:list"),
+            )
+        else:
+            await query.edit_message_text("Карточка не найдена. Выполни обновление ещё раз.", reply_markup=main_menu())
+        return
+
     if data.startswith("krd:"):
         value = data.split(":", 1)[1]
         if value == "list":
-            keyboard = InlineKeyboardMarkup([
-                [InlineKeyboardButton("Открыть первую карточку", callback_data="krd:0")],
-                [InlineKeyboardButton("🏠 Главное меню", callback_data="home")],
-            ])
-            await query.edit_message_text(lead_list_text(), reply_markup=keyboard)
+            await query.edit_message_text(
+                starter_list_text(),
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("Открыть первую карточку", callback_data="krd:0")],
+                    [InlineKeyboardButton("🏠 Главное меню", callback_data="home")],
+                ]),
+            )
             return
         try:
             index = int(value)
         except ValueError:
-            await query.edit_message_text("Не удалось открыть карточку. Нажми /start.")
-            return
+            index = -1
         if 0 <= index < len(KRASNODAR_LEADS):
-            await query.edit_message_text(lead_text(index), reply_markup=lead_keyboard(index))
+            await query.edit_message_text(
+                lead_text(KRASNODAR_LEADS, index, "СТАРТОВЫЙ КАТАЛОГ"),
+                reply_markup=pager_keyboard(index, len(KRASNODAR_LEADS), "krd", "krd:list"),
+            )
         else:
-            await query.edit_message_text("Карточка не найдена. Нажми /start.")
+            await query.edit_message_text("Карточка не найдена. Нажми /start.", reply_markup=main_menu())
         return
 
     if data == "home":
         await query.edit_message_text("Главное меню DETAILING CLIENT FINDER", reply_markup=main_menu())
     elif data == "search":
         await query.edit_message_text(
-            "🔎 Поиск потенциальных клиентов\n\n"
-            "Целевая аудитория: детейлинг-студии России. Сейчас доступен стартовый "
-            "каталог Краснодара. Следующий этап — подключить регулярный поиск и "
-            "проверку новых открытых источников.\n\n"
-            "Контакты нужно проверять перед обращением; бот не рассылает сообщения автоматически.",
+            "🔎 Поиск выполняется по кнопке через открытые данные OpenStreetMap. "
+            "Карта может содержать не все студии и не всегда содержит телефоны и сайты. "
+            "Каждую найденную организацию нужно проверить вручную.",
             reply_markup=main_menu(),
         )
     elif data == "about":
         await query.edit_message_text(
             "DETAILING CLIENT FINDER помогает искать потенциальных заказчиков "
             "на разработку и адаптацию сайтов для детейлинг-студий. "
-            "Мы используем открытые бизнес-данные и проверяем кандидатов вручную.",
+            "Бот показывает открытые бизнес-данные и не рассылает сообщения автоматически.",
             reply_markup=main_menu(),
         )
 
@@ -234,7 +322,6 @@ def main():
     if not token:
         raise RuntimeError("Set TELEGRAM_BOT_TOKEN in Render Environment Variables")
 
-    # Python 3.14 no longer creates a default event loop automatically.
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
 
