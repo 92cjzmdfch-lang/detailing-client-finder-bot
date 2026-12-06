@@ -126,8 +126,8 @@ def fetch_tavily_businesses():
 
             is_directory = is_directory_or_social(url)
             contact_text = title + " " + content
-            email_match = re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", contact_text)
-            telegram_match = re.search(r"(?:https?://)?(?:t\\.me|telegram\\.me)/([A-Za-z0-9_]{5,})", contact_text)
+            email_match = re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", contact_text)
+            telegram_match = re.search(r"(?:https?://)?(?:t\.me|telegram\.me)/([A-Za-z0-9_]{5,})", contact_text)
             found[key] = {
                 "name": name[:100],
                 "address": "Краснодар (адрес уточнить)",
@@ -463,7 +463,7 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if 0 <= index < len(LIVE_LEADS):
                 card = lead_text(LIVE_LEADS, index, "ПОИСК — КРАСНОДАР")
                 if len(card) > 3900:
-                    card = card[:3850] + "\\n\\nТекст сокращён. Открой источник для подробностей."
+                    card = card[:3850] + "\n\nТекст сокращён. Открой источник для подробностей."
                 await context.bot.send_message(
                     chat_id=chat_id,
                     text=card,
