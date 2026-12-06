@@ -65,93 +65,71 @@ def main_menu():
     ])
 
 
-def fetch_osm_studios():
-    """Fetch currently mapped detailing-related businesses in the Krasnodar area."""
-    query = f"""
-    [out:json][timeout:25];
-    (
-      nwr["name"~"детейл|детейлинг|detailing|оклейк|автостуд|автомойк|мойк|pdr|вмятин",i]({KRASNODAR_BBOX});
-      nwr["amenity"="car_wash"]({KRASNODAR_BBOX});
-    );
-    out center tags;
-    """
-    endpoints = [
-        "https://overpass-api.de/api/interpreter",
-        "https://overpass.kumi.systems/api/interpreter",
-        "https://overpass.private.coffee/api/interpreter",
+def fetch_tavily_businesses():
+    """Discover candidate businesses directly through Tavily, without depending on Overpass."""
+    api_key = os.environ.get("TAVILY_API_KEY")
+    if not api_key:
+        raise RuntimeError("TAVILY_API_KEY is not configured")
+
+    queries = [
+        "детейлинг студия Краснодар телефон адрес",
+        "автомойка Краснодар телефон адрес",
+        "PDR удаление вмятин без покраски Краснодар телефон",
+        "центр автостайлинга оклейка автомобилей Краснодар контакты",
     ]
-    payload = None
-    errors = []
-    for endpoint in endpoints:
+    found = {}
+    for query_text in queries:
+        payload = {
+            "api_key": api_key,
+            "query": query_text,
+            "search_depth": "basic",
+            "max_results": 8,
+            "include_answer": False,
+        }
         request = urllib.request.Request(
-            endpoint,
-            data=urllib.parse.urlencode({"data": query}).encode("utf-8"),
-            headers={
-                "User-Agent": "DetailingClientFinder/1.0 (on-demand public business directory lookup)",
-                "Content-Type": "application/x-www-form-urlencoded",
-            },
+            "https://api.tavily.com/search",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
             method="POST",
         )
-        try:
-            with urllib.request.urlopen(request, timeout=35) as response:
-                payload = json.loads(response.read().decode("utf-8"))
-            break
-        except Exception as exc:
-            logger.warning("OpenStreetMap endpoint failed (%s): %s", endpoint, exc)
-            errors.append(f"{endpoint}: {exc}")
-    if payload is None:
-        raise RuntimeError("All OpenStreetMap endpoints failed: " + " | ".join(errors))
+        with urllib.request.urlopen(request, timeout=25) as response:
+            results = json.loads(response.read().decode("utf-8")).get("results", [])
 
-    leads = []
-    seen = set()
-    for element in payload.get("elements", []):
-        tags = element.get("tags", {})
-        name = tags.get("name")
-        if not name:
-            continue
-        unique_id = (element.get("type"), element.get("id"))
-        if unique_id in seen:
-            continue
-        seen.add(unique_id)
+        for result in results:
+            url = result.get("url", "")
+            title = (result.get("title") or "").strip()
+            content = (result.get("content") or "").strip()
+            if not url or not title:
+                continue
+            host = (urllib.parse.urlparse(url).hostname or "").lower()
+            if not host:
+                continue
 
-        street = tags.get("addr:street", "")
-        house = tags.get("addr:housenumber", "")
-        address = " ".join(part for part in [street, house] if part)
-        if address:
-            address = "Краснодар, " + address
-        else:
-            center = element.get("center", {})
-            lat = element.get("lat", center.get("lat"))
-            lon = element.get("lon", center.get("lon"))
-            address = "Адрес не указан в OpenStreetMap"
-            if lat is not None and lon is not None:
-                address += f" (координаты: {lat}, {lon})"
+            # Search result title is only a lead clue, not proof that it is a business.
+            name = re.split(r"\\s+[|—–-]\\s+|:", title, maxsplit=1)[0].strip()
+            if len(name) < 3:
+                continue
+            key = (name.casefold(), host)
+            if key in found:
+                continue
 
-        phone = (
-            tags.get("contact:phone")
-            or tags.get("phone")
-            or tags.get("contact:mobile")
-            or "Телефон не указан в OpenStreetMap"
-        )
-        website = (
-            tags.get("contact:website")
-            or tags.get("website")
-            or None
-        )
-        if website and not website.startswith(("http://", "https://")):
-            website = "https://" + website
+            is_directory = is_directory_or_social(url)
+            found[key] = {
+                "name": name[:100],
+                "address": "Краснодар (адрес уточнить)",
+                "phone": "Искать в карточке источника",
+                "website": None if is_directory else url,
+                "note": (content[:350] if content else "Кандидат найден в поисковой выдаче; проверить, что это действующая компания."),
+                "source": url,
+                "site_status": "Проверить вручную" if is_directory else "Возможный собственный сайт найден",
+                "site_evidence": (
+                    "Найден профиль/каталог/соцсеть, это не собственный сайт."
+                    if is_directory else
+                    "Поисковая выдача содержит отдельный домен; проверить принадлежность компании."
+                ),
+            }
 
-        leads.append({
-            "name": name,
-            "address": address,
-            "phone": phone,
-            "website": website,
-            "note": "Новая запись из OpenStreetMap. Проверить актуальность и профиль компании вручную.",
-            "source": f"OpenStreetMap ({element.get('type')} {element.get('id')})",
-        })
-
-    leads.sort(key=lambda item: item["name"].casefold())
-    return leads[:30]
+    return list(found.values())[:30]
 
 
 DIRECTORY_DOMAINS = {
@@ -339,9 +317,9 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return
 
-        await query.edit_message_text("🔄 Ищу новые записи в открытой карте Краснодара. Обычно это занимает несколько секунд…")
+        await query.edit_message_text("🔄 Ищу детейлинг-студии, автомойки и PDR в поиске Tavily. Обычно это занимает несколько секунд…")
         try:
-            results = await asyncio.to_thread(fetch_osm_studios)
+            results = await asyncio.to_thread(fetch_tavily_businesses)
             results = await asyncio.to_thread(enrich_leads_with_website_check, results)
             LIVE_LEADS = results
             LAST_REFRESH = time.time()
@@ -363,8 +341,8 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
         await query.edit_message_text(
-            f"✅ Обновление завершено. Найдено записей: {len(LIVE_LEADS)}.\n\n"
-            "Это новые результаты из OpenStreetMap, а не полный список рынка. "
+            f"✅ Поиск завершён. Найдено кандидатов: {len(LIVE_LEADS)}.\n\n"
+            "Это кандидаты из поисковой выдачи, а не полный список рынка. "
             "Открой карточки и проверь данные перед использованием.",
             reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton("📋 Показать результаты", callback_data="live:list")],
@@ -431,8 +409,8 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_text("Главное меню DETAILING CLIENT FINDER", reply_markup=main_menu())
     elif data == "search":
         await query.edit_message_text(
-            "🔎 Поиск выполняется по кнопке через открытые данные OpenStreetMap. "
-            "Карта может содержать не все студии и не всегда содержит телефоны и сайты. "
+            "🔎 Поиск выполняется по кнопке через Tavily по открытым веб-результатам. "
+            "Поисковая выдача может быть неполной и содержать каталоги вместо самих компаний. "
             "Каждую найденную организацию нужно проверить вручную.",
             reply_markup=main_menu(),
         )
