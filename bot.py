@@ -193,7 +193,7 @@ def extract_business_name(title):
 
 def extract_krasnodar_address(text):
     match = re.search(
-        r"(?:г\\.?\\s*)?Краснодар[, ]{1,5}(?:ул\\.?|улица|проспект|пр-т|пер\\.?|переулок|ш\\.?|шоссе)[^.;\\n]{3,90}",
+        r"(?:г\.?\s*)?Краснодар[, ]{1,5}(?:ул\.?|улица|проспект|пр-т|пер\.?|переулок|ш\.?|шоссе)[^.;\n]{3,90}",
         text,
         flags=re.I,
     )
@@ -307,6 +307,7 @@ def lead_text(leads, index, title):
     card = (
         f"📍 {str(title)[:100]} — карточка {index + 1}/{len(leads)}\n\n"
         f"🏢 {display('name', 'Название не указано', 120)}\n"
+        f"🚘 Направление: {display('category', 'Автобизнес', 50)}\n"
         f"📌 {display('address', 'Адрес не указан', 250)}\n"
         f"☎️ {display('phone', 'Телефон не указан', 100)}\n"
         f"🌐 Сайт: {website}\n"
