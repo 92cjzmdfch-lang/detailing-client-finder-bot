@@ -75,17 +75,32 @@ def fetch_osm_studios():
     );
     out center tags;
     """
-    request = urllib.request.Request(
+    endpoints = [
         "https://overpass-api.de/api/interpreter",
-        data=urllib.parse.urlencode({"data": query}).encode("utf-8"),
-        headers={
-            "User-Agent": "DetailingClientFinder/1.0 (on-demand public business directory lookup)",
-            "Content-Type": "application/x-www-form-urlencoded",
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(request, timeout=35) as response:
-        payload = json.loads(response.read().decode("utf-8"))
+        "https://overpass.kumi.systems/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter",
+    ]
+    payload = None
+    errors = []
+    for endpoint in endpoints:
+        request = urllib.request.Request(
+            endpoint,
+            data=urllib.parse.urlencode({"data": query}).encode("utf-8"),
+            headers={
+                "User-Agent": "DetailingClientFinder/1.0 (on-demand public business directory lookup)",
+                "Content-Type": "application/x-www-form-urlencoded",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=35) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            break
+        except Exception as exc:
+            logger.warning("OpenStreetMap endpoint failed (%s): %s", endpoint, exc)
+            errors.append(f"{endpoint}: {exc}")
+    if payload is None:
+        raise RuntimeError("All OpenStreetMap endpoints failed: " + " | ".join(errors))
 
     leads = []
     seen = set()
@@ -331,9 +346,9 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             LIVE_LEADS = results
             LAST_REFRESH = time.time()
         except Exception:
-            logger.exception("OpenStreetMap refresh failed")
+            logger.exception("Refresh failed during OSM/Tavily lookup")
             await query.edit_message_text(
-                "Не удалось обновить список: открытый источник временно не ответил. "
+                "Не удалось обновить список. Проверь Logs в Render: там указано, какой внешний источник недоступен. "
                 "Попробуй позже или открой стартовый каталог.",
                 reply_markup=main_menu(),
             )
