@@ -128,16 +128,12 @@ def fetch_tavily_businesses():
             contact_text = title + " " + content
             email_match = re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", contact_text)
             telegram_match = re.search(r"(?:https?://)?(?:t\.me|telegram\.me)/([A-Za-z0-9_]{5,})", contact_text)
-            phone_match = re.search(r"(?:\+7|8)[\s().-]*(?:\d[\s().-]*){9,10}", contact_text)
-            phone_digits = re.sub(r"\D", "", phone_match.group(0)) if phone_match else ""
-            if len(phone_digits) == 11 and phone_digits.startswith("8"):
-                phone_digits = "7" + phone_digits[1:]
-            elif len(phone_digits) == 10:
-                phone_digits = "7" + phone_digits
+            phone_match = re.search(r"(?<!\d)(?:\+?\d[\d\s().-]{7,}\d)(?!\d)", contact_text)
+            phone_number = normalize_phone(phone_match.group(0)) if phone_match else None
             found[key] = {
                 "name": name[:100],
                 "address": "Краснодар (адрес уточнить)",
-                "phone": ("+" + phone_digits) if len(phone_digits) == 11 and phone_digits.startswith("7") else "Искать в карточке источника",
+                "phone": phone_number or "Искать в карточке источника",
                 "website": None if is_directory else url,
                 "note": (content[:350] if content else "Кандидат найден в поисковой выдаче; проверить, что это действующая компания."),
                 "source": url,
@@ -315,6 +311,18 @@ def lead_card_keyboard(index, total, prefix, back_callback, lead):
     return InlineKeyboardMarkup(keyboard)
 
 
+def normalize_phone(value):
+    """Return an international phone number suitable for WhatsApp/tel links."""
+    digits = re.sub(r"\D", "", str(value or ""))
+    if len(digits) == 10:
+        digits = "7" + digits
+    elif len(digits) == 11 and digits.startswith("8"):
+        digits = "7" + digits[1:]
+    if 11 <= len(digits) <= 15 and digits[0] != "0":
+        return "+" + digits
+    return None
+
+
 def proposal_keyboard(lead):
     rows = []
     email = lead.get("email")
@@ -327,11 +335,12 @@ def proposal_keyboard(lead):
         rows.append([InlineKeyboardButton("✉️ Отправить предложение по email", url=f"mailto:{email}?subject={subject}&body={body}")])
     if telegram:
         rows.append([InlineKeyboardButton("💬 Открыть контакт в Telegram", url=telegram)])
-    phone = re.sub(r"\D", "", str(lead.get("phone") or ""))
-    if len(phone) == 11 and phone.startswith("7"):
-        wa_url = "https://wa.me/" + phone + "?text=" + urllib.parse.quote(PROPOSAL_TEXT)
-        rows.append([InlineKeyboardButton("🟢 Открыть WhatsApp с готовым текстом", url=wa_url)])
-        rows.append([InlineKeyboardButton("📞 Позвонить клиенту", url="tel:+" + phone)])
+    phone = normalize_phone(lead.get("phone"))
+    if phone:
+        phone_digits = phone.lstrip("+")
+        wa_url = "https://wa.me/" + phone_digits + "?text=" + urllib.parse.quote(PROPOSAL_TEXT)
+        rows.append([InlineKeyboardButton("🟢 Открыть чат и написать клиенту", url=wa_url)])
+        rows.append([InlineKeyboardButton("📞 Позвонить клиенту", url="tel:" + phone)])
     source = lead.get("source")
     if source and str(source).startswith(("https://", "http://")):
         rows.append([InlineKeyboardButton("🔎 Открыть источник и контакты", url=source)])
