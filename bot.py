@@ -138,15 +138,131 @@ def fetch_osm_studios():
     return leads[:30]
 
 
+DIRECTORY_DOMAINS = {
+    "2gis.ru", "yandex.ru", "maps.yandex.ru", "google.com", "google.ru",
+    "vk.com", "instagram.com", "facebook.com", "t.me", "telegram.me",
+    "zoon.ru", "yell.ru", "avito.ru", "youtube.com", "dzen.ru",
+    "yandex.com", "maps.google.com"
+}
+
+
+def is_directory_or_social(url):
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    return any(host == domain or host.endswith("." + domain) for domain in DIRECTORY_DOMAINS)
+
+
+def tavily_search(query):
+    api_key = os.environ.get("TAVILY_API_KEY")
+    if not api_key:
+        raise RuntimeError("TAVILY_API_KEY is not configured")
+    payload = {
+        "api_key": api_key,
+        "query": query,
+        "search_depth": "basic",
+        "max_results": 6,
+        "include_answer": False,
+    }
+    request = urllib.request.Request(
+        "https://api.tavily.com/search",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=25) as response:
+        return json.loads(response.read().decode("utf-8")).get("results", [])
+
+
+def check_business_website(lead):
+    known_site = lead.get("website")
+    if known_site:
+        return {
+            "status": "Сайт указан в OpenStreetMap",
+            "website": known_site,
+            "evidence": "Адрес сайта присутствует в OpenStreetMap; принадлежность компании стоит перепроверить.",
+        }
+
+    query_parts = [lead["name"], "Краснодар"]
+    phone = lead.get("phone", "")
+    if phone and "не указан" not in phone.lower():
+        query_parts.append(phone)
+    results = tavily_search(" ".join(query_parts) + " официальный сайт")
+    candidates = []
+    directory_hits = []
+    name_tokens = [x.lower() for x in re.findall(r"[a-zа-я0-9]+", lead["name"]) if len(x) > 2]
+
+    for item in results:
+        url = item.get("url", "")
+        if not url:
+            continue
+        title = item.get("title", "")
+        content = item.get("content", "")
+        combined = (title + " " + content).lower()
+        if is_directory_or_social(url):
+            directory_hits.append(url)
+            continue
+        name_match = any(token in combined for token in name_tokens)
+        phone_digits = re.sub(r"\\D", "", phone)
+        result_digits = re.sub(r"\\D", "", combined)
+        phone_match = len(phone_digits) >= 7 and phone_digits[-7:] in result_digits
+        if name_match or phone_match:
+            candidates.append(url)
+
+    if candidates:
+        unique = list(dict.fromkeys(candidates))
+        return {
+            "status": "Возможный собственный сайт найден",
+            "website": unique[0],
+            "evidence": "Поиск нашёл домен с совпадением по названию или телефону. Нужна ручная проверка.",
+        }
+    if directory_hits:
+        return {
+            "status": "Собственный сайт не найден",
+            "website": None,
+            "evidence": "В результатах обнаружены только каталоги/соцсети; отдельный сайт не найден в проверенных результатах.",
+        }
+    return {
+        "status": "Собственный сайт не найден",
+        "website": None,
+        "evidence": "Отдельный сайт не найден в результатах поисковой проверки. Это не доказывает его отсутствие.",
+    }
+
+
+def enrich_leads_with_website_check(leads):
+    checked = []
+    # Ограничиваем число запросов за одно нажатие, чтобы не расходовать кредиты без необходимости.
+    for lead in leads[:12]:
+        item = dict(lead)
+        try:
+            result = check_business_website(item)
+            item["site_status"] = result["status"]
+            item["website"] = result["website"]
+            item["site_evidence"] = result["evidence"]
+        except Exception as exc:
+            logger.warning("Website check failed for %s: %s", item.get("name"), exc)
+            item["site_status"] = "Проверить вручную"
+            item["site_evidence"] = "Поисковая проверка не завершилась; сайт не считается отсутствующим."
+        checked.append(item)
+    for lead in leads[12:]:
+        item = dict(lead)
+        item["site_status"] = "Проверить вручную"
+        item["site_evidence"] = "Не проверено в этом обновлении."
+        checked.append(item)
+    return checked
+
+
 def lead_text(leads, index, title):
     lead = leads[index]
-    website = lead["website"] or "Не указан в источнике"
+    website = lead["website"] or "Не найден в проверенных результатах"
+    site_status = lead.get("site_status", "Проверить вручную")
+    site_evidence = lead.get("site_evidence", lead["note"])
     return (
         f"📍 {title} — карточка {index + 1}/{len(leads)}\n\n"
         f"🏢 {lead['name']}\n"
         f"📌 {lead['address']}\n"
         f"☎️ {lead['phone']}\n"
-        f"🌐 Сайт: {website}\n\n"
+        f"🌐 Сайт: {website}\n"
+        f"🔎 Проверка: {site_status}\n"
+        f"🧾 Основание: {site_evidence}\n\n"
         f"📝 {lead['note']}\n\n"
         f"Источник: {lead['source']}\n"
         "Статус: кандидат требует ручной проверки. Отсутствие сайта в источнике "
@@ -210,6 +326,7 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_text("🔄 Ищу новые записи в открытой карте Краснодара. Обычно это занимает несколько секунд…")
         try:
             results = await asyncio.to_thread(fetch_osm_studios)
+            results = await asyncio.to_thread(enrich_leads_with_website_check, results)
             LIVE_LEADS = results
             LAST_REFRESH = time.time()
         except Exception:
