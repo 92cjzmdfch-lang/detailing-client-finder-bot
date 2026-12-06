@@ -43,7 +43,18 @@ KRASNODAR_LEADS = [
 LIVE_LEADS = []
 LAST_REFRESH = 0.0
 REFRESH_COOLDOWN_SECONDS = 120
-KRASNODAR_BBOX = "45.00,38.80,45.15,39.15"
+DEMO_SITE_URL = "https://detailing-studio-demo.onrender.com"
+PROPOSAL_TEXT = (
+    "Здравствуйте!\\n\\n"
+    "Мы занимаемся графикой и созданием сайтов под автобизнес: детейлинг-студии, "
+    "автомойки, PDR-мастерские и другие автомобильные направления.\\n\\n"
+    "Можем разработать для вас индивидуальное решение с современным дизайном, "
+    "презентацией услуг, фотографиями работ, ценами и удобной формой записи клиентов.\\n\\n"
+    "Посмотрите пример сайта:\\n" + DEMO_SITE_URL + "\\n\\n"
+    "Если вам интересно, подготовим индивидуальное предложение с концепцией дизайна "
+    "и стоимостью работ.\\n\\n"
+    "Будем рады сотрудничеству!"
+)
 
 
 @web.get("/")
@@ -114,6 +125,9 @@ def fetch_tavily_businesses():
                 continue
 
             is_directory = is_directory_or_social(url)
+            contact_text = title + " " + content
+            email_match = re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", contact_text)
+            telegram_match = re.search(r"(?:https?://)?(?:t\\.me|telegram\\.me)/([A-Za-z0-9_]{5,})", contact_text)
             found[key] = {
                 "name": name[:100],
                 "address": "Краснодар (адрес уточнить)",
@@ -121,6 +135,8 @@ def fetch_tavily_businesses():
                 "website": None if is_directory else url,
                 "note": (content[:350] if content else "Кандидат найден в поисковой выдаче; проверить, что это действующая компания."),
                 "source": url,
+                "email": email_match.group(0) if email_match else None,
+                "telegram": ("https://t.me/" + telegram_match.group(1)) if telegram_match else None,
                 "site_status": "Проверить вручную" if is_directory else "Возможный собственный сайт найден",
                 "site_evidence": (
                     "Найден профиль/каталог/соцсеть, это не собственный сайт."
@@ -275,6 +291,26 @@ def pager_keyboard(index, total, prefix, back_callback):
     return InlineKeyboardMarkup(rows)
 
 
+def lead_card_keyboard(index, total, prefix, back_callback, lead):
+    keyboard = pager_keyboard(index, total, prefix, back_callback).inline_keyboard
+    keyboard.insert(0, [InlineKeyboardButton("📝 Подготовить предложение", callback_data=f"proposal:{prefix}:{index}")])
+    return InlineKeyboardMarkup(keyboard)
+
+
+def proposal_keyboard(lead):
+    rows = []
+    email = lead.get("email")
+    telegram = lead.get("telegram")
+    if email:
+        subject = urllib.parse.quote("Предложение по созданию сайта")
+        body = urllib.parse.quote(PROPOSAL_TEXT)
+        rows.append([InlineKeyboardButton("✉️ Открыть письмо", url=f"mailto:{email}?subject={subject}&body={body}")])
+    if telegram:
+        rows.append([InlineKeyboardButton("💬 Открыть Telegram", url=telegram)])
+    rows.append([InlineKeyboardButton("⬅️ Назад к карточке", callback_data="proposal:back")])
+    return InlineKeyboardMarkup(rows)
+
+
 def starter_list_text():
     lines = ["📍 СТАРТОВЫЙ КАТАЛОГ — КРАСНОДАР", ""]
     for i, lead in enumerate(KRASNODAR_LEADS, start=1):
@@ -351,6 +387,39 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    if data.startswith("proposal:"):
+        parts = data.split(":")
+        if len(parts) == 2 and parts[1] == "back":
+            await query.edit_message_text("Вернись к карточке компании через список результатов.", reply_markup=main_menu())
+            return
+        if len(parts) == 3:
+            prefix, raw_index = parts[1], parts[2]
+            source_leads = LIVE_LEADS if prefix == "live" else KRASNODAR_LEADS if prefix == "krd" else []
+            try:
+                index = int(raw_index)
+            except ValueError:
+                index = -1
+            if 0 <= index < len(source_leads):
+                lead = source_leads[index]
+                contact_lines = []
+                if lead.get("email"):
+                    contact_lines.append("Email: " + lead["email"])
+                if lead.get("telegram"):
+                    contact_lines.append("Telegram: " + lead["telegram"])
+                if not contact_lines:
+                    contact_lines.append("Контакты для отправки пока не найдены. Проверь источник и добавь опубликованный рабочий контакт вручную.")
+                await query.edit_message_text(
+                    "📝 ЧЕРНОВИК ДЛЯ " + lead["name"] + "\\n\\n" +
+                    PROPOSAL_TEXT + "\\n\\n" +
+                    "Контакты:\\n" + "\\n".join(contact_lines) +
+                    "\\n\\nОтправка не выполняется автоматически. Проверь адресата и отправь сообщение самостоятельно.",
+                    reply_markup=proposal_keyboard(lead),
+                    disable_web_page_preview=False,
+                )
+                return
+        await query.edit_message_text("Не удалось открыть черновик. Вернись к списку и выбери компанию снова.", reply_markup=main_menu())
+        return
+
     if data == "live:list":
         if not LIVE_LEADS:
             await query.edit_message_text("Сначала нажми «Обновить список студий».", reply_markup=main_menu())
@@ -375,7 +444,7 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if 0 <= index < len(LIVE_LEADS):
             await query.edit_message_text(
                 lead_text(LIVE_LEADS, index, "ПОИСК — КРАСНОДАР"),
-                reply_markup=pager_keyboard(index, len(LIVE_LEADS), "live", "live:list"),
+                reply_markup=lead_card_keyboard(index, len(LIVE_LEADS), "live", "live:list", LIVE_LEADS[index]),
             )
         else:
             await query.edit_message_text("Карточка не найдена. Выполни обновление ещё раз.", reply_markup=main_menu())
@@ -399,7 +468,7 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if 0 <= index < len(KRASNODAR_LEADS):
             await query.edit_message_text(
                 lead_text(KRASNODAR_LEADS, index, "СТАРТОВЫЙ КАТАЛОГ"),
-                reply_markup=pager_keyboard(index, len(KRASNODAR_LEADS), "krd", "krd:list"),
+                reply_markup=lead_card_keyboard(index, len(KRASNODAR_LEADS), "krd", "krd:list", KRASNODAR_LEADS[index]),
             )
         else:
             await query.edit_message_text("Карточка не найдена. Нажми /start.", reply_markup=main_menu())
