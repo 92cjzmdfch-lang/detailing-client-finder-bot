@@ -106,7 +106,7 @@ def fetch_tavily_businesses():
                 continue
 
             # Search result title is only a lead clue, not proof that it is a business.
-            name = re.split(r"\\s+[|—–-]\\s+|:", title, maxsplit=1)[0].strip()
+            name = re.split(r"\s+[|—–-]\s+|:", title, maxsplit=1)[0].strip()
             if len(name) < 3:
                 continue
             key = (name.casefold(), host)
