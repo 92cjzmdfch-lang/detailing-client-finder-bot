@@ -261,23 +261,35 @@ def enrich_leads_with_website_check(leads):
 
 
 def lead_text(leads, index, title):
+    """Build a Telegram-safe card even when a search provider omits fields."""
     lead = leads[index]
-    website = lead["website"] or "Не найден в проверенных результатах"
-    site_status = lead.get("site_status", "Проверить вручную")
-    site_evidence = lead.get("site_evidence", lead["note"])
-    return (
-        f"📍 {title} — карточка {index + 1}/{len(leads)}\n\n"
-        f"🏢 {lead['name']}\n"
-        f"📌 {lead['address']}\n"
-        f"☎️ {lead['phone']}\n"
+
+    def display(field, fallback, limit=700):
+        value = lead.get(field)
+        if value is None:
+            return fallback
+        value = str(value).strip()
+        return value[:limit] if value else fallback
+
+    website = display("website", "Не найден в проверенных результатах", 500)
+    site_status = display("site_status", "Проверить вручную", 120)
+    site_evidence = display("site_evidence", display("note", "Основание не указано"), 700)
+    card = (
+        f"📍 {str(title)[:100]} — карточка {index + 1}/{len(leads)}\n\n"
+        f"🏢 {display('name', 'Название не указано', 120)}\n"
+        f"📌 {display('address', 'Адрес не указан', 250)}\n"
+        f"☎️ {display('phone', 'Телефон не указан', 100)}\n"
         f"🌐 Сайт: {website}\n"
         f"🔎 Проверка: {site_status}\n"
         f"🧾 Основание: {site_evidence}\n\n"
-        f"📝 {lead['note']}\n\n"
-        f"Источник: {lead['source']}\n"
+        f"📝 {display('note', 'Дополнительная информация отсутствует')}\n\n"
+        f"Источник: {display('source', 'Источник не указан', 500)}\n"
         "Статус: кандидат требует ручной проверки. Отсутствие сайта в источнике "
         "не доказывает, что у компании нет сайта."
     )
+    if len(card) > 3900:
+        card = card[:3800] + "\n\nТекст сокращён. Открой источник для подробностей."
+    return card
 
 
 def pager_keyboard(index, total, prefix, back_callback):
@@ -314,8 +326,8 @@ def proposal_keyboard(lead):
 def starter_list_text():
     lines = ["📍 СТАРТОВЫЙ КАТАЛОГ — КРАСНОДАР", ""]
     for i, lead in enumerate(KRASNODAR_LEADS, start=1):
-        status = "сайт указан" if lead["website"] else "сайт не подтверждён"
-        lines.append(f"{i}. {lead['name']} — {status}")
+        status = "сайт указан" if lead.get("website") else "сайт не подтверждён"
+        lines.append(f"{i}. {lead.get('name') or 'Название не указано'} — {status}")
     return "\n".join(lines)
 
 
@@ -443,7 +455,8 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         lines = ["🔄 РЕЗУЛЬТАТЫ ПОСЛЕДНЕГО ПОИСКА — КРАСНОДАР", ""]
         for i, lead in enumerate(LIVE_LEADS, start=1):
-            lines.append(f"{i}. {lead['name']}")
+            name = str(lead.get("name") or "Название не указано").strip()
+            lines.append(f"{i}. {name[:120]}")
         await query.edit_message_text(
             "\n".join(lines),
             reply_markup=InlineKeyboardMarkup([
@@ -458,34 +471,42 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             index = int(data.split(":", 1)[1])
         except (ValueError, IndexError):
             index = -1
+
+        if not (0 <= index < len(LIVE_LEADS)):
+            await query.edit_message_text(
+                "Карточка не найдена. Возможно, бот перезапустился и список поиска сбросился. "
+                "Нажми «Обновить список студий» и открой карточку снова.",
+                reply_markup=main_menu(),
+            )
+            return
+
+        card = lead_text(LIVE_LEADS, index, "ПОИСК — КРАСНОДАР")
+        keyboard = lead_card_keyboard(
+            index, len(LIVE_LEADS), "live", "live:list", LIVE_LEADS[index]
+        )
         try:
-            chat_id = query.message.chat_id
-            if 0 <= index < len(LIVE_LEADS):
-                card = lead_text(LIVE_LEADS, index, "ПОИСК — КРАСНОДАР")
-                if len(card) > 3900:
-                    card = card[:3850] + "\n\nТекст сокращён. Открой источник для подробностей."
-                await context.bot.send_message(
-                    chat_id=chat_id,
-                    text=card,
-                    reply_markup=lead_card_keyboard(index, len(LIVE_LEADS), "live", "live:list", LIVE_LEADS[index]),
-                    disable_web_page_preview=True,
-                )
-            else:
-                await context.bot.send_message(
-                    chat_id=chat_id,
-                    text="Карточка не найдена. Обнови список студий и попробуй ещё раз.",
-                    reply_markup=main_menu(),
-                )
+            # Keep navigation in one Telegram message; if editing is not allowed,
+            # fall back to sending a separate card instead of silently failing.
+            await query.edit_message_text(
+                card,
+                reply_markup=keyboard,
+                disable_web_page_preview=True,
+            )
         except Exception:
-            logger.exception("Failed to open live lead card: index=%s, total=%s, leads=%s", index, len(LIVE_LEADS))
+            logger.exception("Could not edit results message; trying to send card separately")
             try:
                 await context.bot.send_message(
                     chat_id=query.message.chat_id,
-                    text="Не удалось отправить карточку. Подробности ошибки сохранены в Render Logs.",
-                    reply_markup=main_menu(),
+                    text=card,
+                    reply_markup=keyboard,
+                    disable_web_page_preview=True,
                 )
             except Exception:
-                logger.exception("Failed to send card error notification")
+                logger.exception("Failed to send live lead card")
+                await query.message.reply_text(
+                    "Не удалось показать карточку. Попробуй обновить список ещё раз.",
+                    reply_markup=main_menu(),
+                )
         return
 
     if data.startswith("krd:"):
