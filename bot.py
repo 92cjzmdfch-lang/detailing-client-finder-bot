@@ -456,15 +456,26 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if data.startswith("live:"):
         try:
             index = int(data.split(":", 1)[1])
-        except ValueError:
+        except (ValueError, IndexError):
             index = -1
-        if 0 <= index < len(LIVE_LEADS):
-            await query.edit_message_text(
-                lead_text(LIVE_LEADS, index, "ПОИСК — КРАСНОДАР"),
-                reply_markup=lead_card_keyboard(index, len(LIVE_LEADS), "live", "live:list", LIVE_LEADS[index]),
+        try:
+            if 0 <= index < len(LIVE_LEADS):
+                await query.message.reply_text(
+                    lead_text(LIVE_LEADS, index, "ПОИСК — КРАСНОДАР"),
+                    reply_markup=lead_card_keyboard(index, len(LIVE_LEADS), "live", "live:list", LIVE_LEADS[index]),
+                    disable_web_page_preview=True,
+                )
+            else:
+                await query.message.reply_text(
+                    "Карточка не найдена. Нажми «Обновить список студий» и попробуй ещё раз.",
+                    reply_markup=main_menu(),
+                )
+        except Exception:
+            logger.exception("Failed to open live lead card: index=%s, total=%s", index, len(LIVE_LEADS))
+            await query.message.reply_text(
+                "Не удалось показать карточку. Ошибка записана в Logs Render. Попробуй открыть список ещё раз.",
+                reply_markup=main_menu(),
             )
-        else:
-            await query.edit_message_text("Карточка не найдена. Выполни обновление ещё раз.", reply_markup=main_menu())
         return
 
     if data.startswith("krd:"):
