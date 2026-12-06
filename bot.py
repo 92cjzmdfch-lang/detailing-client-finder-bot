@@ -307,7 +307,7 @@ def proposal_keyboard(lead):
         rows.append([InlineKeyboardButton("✉️ Открыть письмо", url=f"mailto:{email}?subject={subject}&body={body}")])
     if telegram:
         rows.append([InlineKeyboardButton("💬 Открыть Telegram", url=telegram)])
-    rows.append([InlineKeyboardButton("⬅️ Назад к карточке", callback_data="proposal:back")])
+    rows.append([InlineKeyboardButton("⬅️ Назад к карточке", callback_data=f"proposalback:{lead.get('_prefix', 'live')}:{lead.get('_index', 0)}")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -387,11 +387,8 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    if data.startswith("proposal:"):
+    if data.startswith("proposalback:"):
         parts = data.split(":")
-        if len(parts) == 2 and parts[1] == "back":
-            await query.edit_message_text("Вернись к карточке компании через список результатов.", reply_markup=main_menu())
-            return
         if len(parts) == 3:
             prefix, raw_index = parts[1], parts[2]
             source_leads = LIVE_LEADS if prefix == "live" else KRASNODAR_LEADS if prefix == "krd" else []
@@ -400,7 +397,27 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             except ValueError:
                 index = -1
             if 0 <= index < len(source_leads):
-                lead = source_leads[index]
+                await query.edit_message_text(
+                    lead_text(source_leads, index, "ПОИСК — КРАСНОДАР" if prefix == "live" else "СТАРТОВЫЙ КАТАЛОГ"),
+                    reply_markup=lead_card_keyboard(index, len(source_leads), prefix, "live:list" if prefix == "live" else "krd:list", source_leads[index]),
+                )
+                return
+        await query.edit_message_text("Карточка не найдена.", reply_markup=main_menu())
+        return
+
+    if data.startswith("proposal:"):
+        parts = data.split(":")
+        if len(parts) == 3:
+            prefix, raw_index = parts[1], parts[2]
+            source_leads = LIVE_LEADS if prefix == "live" else KRASNODAR_LEADS if prefix == "krd" else []
+            try:
+                index = int(raw_index)
+            except ValueError:
+                index = -1
+            if 0 <= index < len(source_leads):
+                lead = dict(source_leads[index])
+                lead["_prefix"] = prefix
+                lead["_index"] = index
                 contact_lines = []
                 if lead.get("email"):
                     contact_lines.append("Email: " + lead["email"])
