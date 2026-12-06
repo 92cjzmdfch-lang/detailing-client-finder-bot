@@ -551,6 +551,23 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
 
+async def safe_button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Prevent callback exceptions from looking like an unresponsive button."""
+    try:
+        await button_handler(update, context)
+    except Exception:
+        logger.exception("Unhandled callback error")
+        query = update.callback_query
+        if query and query.message:
+            try:
+                await query.message.reply_text(
+                    "Произошла ошибка при обработке кнопки. Попробуй ещё раз или обнови список.",
+                    reply_markup=main_menu(),
+                )
+            except Exception:
+                logger.exception("Could not notify user about callback error")
+
+
 def run_web():
     port = int(os.environ.get("PORT", "10000"))
     web.run(host="0.0.0.0", port=port)
@@ -569,7 +586,7 @@ def main():
     application = Application.builder().token(token).build()
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("help", help_command))
-    application.add_handler(CallbackQueryHandler(button_handler))
+    application.add_handler(CallbackQueryHandler(safe_button_handler))
     application.run_polling(allowed_updates=Update.ALL_TYPES)
 
 
