@@ -552,16 +552,30 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def safe_button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Prevent callback exceptions from looking like an unresponsive button."""
+    """Log callback failures and show a useful, sanitized diagnostic to the user."""
     try:
         await button_handler(update, context)
-    except Exception:
-        logger.exception("Unhandled callback error")
+    except Exception as exc:
         query = update.callback_query
+        callback = (query.data or "unknown") if query else "unknown"
+        logger.exception("Unhandled callback error: callback=%s", callback)
+
+        # Telegram can return this when a user taps an already-open card again.
+        if "Message is not modified" in str(exc):
+            if query:
+                try:
+                    await query.answer("Карточка уже открыта.")
+                except Exception:
+                    logger.exception("Could not acknowledge unchanged message")
+            return
+
         if query and query.message:
+            detail = f"{type(exc).__name__}: {str(exc)[:240]}"
             try:
                 await query.message.reply_text(
-                    "Произошла ошибка при обработке кнопки. Попробуй ещё раз или обнови список.",
+                    "Не удалось выполнить действие.\n"
+                    f"Диагностика: {detail}\n\n"
+                    "Попробуй ещё раз. Если ошибка повторится, пришли скриншот этого сообщения.",
                     reply_markup=main_menu(),
                 )
             except Exception:
