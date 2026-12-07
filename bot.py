@@ -114,11 +114,11 @@ def receive_site_lead():
                 response.status_code = 503
             else:
                 message = (
-                    "🆕 ЗАЯВКА С ДЕМО-САЙТА\\n\\n"
-                    f"👤 Имя: {name}\\n"
-                    f"☎️ Телефон: {phone}\\n"
-                    f"🚘 Направление: {service or 'Не выбрано'}\\n"
-                    f"🧾 Услуги: {', '.join(subservices) if subservices else 'Не указаны'}\\n"
+                    "🆕 ЗАЯВКА С ДЕМО-САЙТА\n\n"
+                    f"👤 Имя: {name}\n"
+                    f"☎️ Телефон: {phone}\n"
+                    f"🚘 Направление: {service or 'Не выбрано'}\n"
+                    f"🧾 Услуги: {', '.join(subservices) if subservices else 'Не указаны'}\n"
                     f"💬 Комментарий: {note or 'Нет'}"
                 )
                 payload = urllib.parse.urlencode({"chat_id": chat_id, "text": message}).encode("utf-8")
