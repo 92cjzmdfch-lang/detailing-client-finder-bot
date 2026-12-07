@@ -8,7 +8,7 @@ import time
 import urllib.parse
 import urllib.request
 
-from flask import Flask
+from flask import Flask, request, jsonify, make_response
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
     Application,
@@ -65,6 +65,83 @@ def health():
 @web.get("/health")
 def health_check():
     return {"status": "ok"}, 200
+
+SITE_LEAD_RATE = {}
+
+@web.route("/site-lead", methods=["POST", "OPTIONS"])
+def receive_site_lead():
+    origin = request.headers.get("Origin", "")
+    allowed_origin = "https://detailing-studio-demo.onrender.com"
+    if request.method == "OPTIONS":
+        response = make_response("", 204)
+        response.headers["Access-Control-Allow-Origin"] = allowed_origin
+        response.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type"
+        response.headers["Vary"] = "Origin"
+        return response
+    if origin != allowed_origin:
+        return jsonify({"ok": False, "error": "origin_not_allowed"}), 403
+
+    now = time.time()
+    ip = request.headers.get("X-Forwarded-For", request.remote_addr or "unknown").split(",")[0].strip()
+    previous = SITE_LEAD_RATE.get(ip, 0)
+    if now - previous < 20:
+        response = jsonify({"ok": False, "error": "rate_limited"})
+        response.status_code = 429
+    else:
+        SITE_LEAD_RATE[ip] = now
+        data = request.get_json(silent=True) or {}
+        # Honeypot field: bots that fill it are silently rejected.
+        if data.get("website"):
+            response = jsonify({"ok": True})
+        else:
+            name = re.sub(r"[<>]", "", str(data.get("name", "")).strip())[:80]
+            phone = re.sub(r"[<>]", "", str(data.get("phone", "")).strip())[:40]
+            note = re.sub(r"[<>]", "", str(data.get("note", "")).strip())[:500]
+            service = re.sub(r"[<>]", "", str(data.get("service", "")).strip())[:80]
+            subservices = data.get("subservices", [])
+            if not isinstance(subservices, list):
+                subservices = []
+            subservices = [re.sub(r"[<>]", "", str(item))[:100] for item in subservices[:12]]
+            chat_id = os.environ.get("SITE_LEAD_CHAT_ID")
+            token = os.environ.get("TELEGRAM_BOT_TOKEN")
+            if not name or not phone:
+                response = jsonify({"ok": False, "error": "name_and_phone_required"})
+                response.status_code = 400
+            elif not chat_id or not token:
+                logger.error("Site lead endpoint is not configured: SITE_LEAD_CHAT_ID or TELEGRAM_BOT_TOKEN missing")
+                response = jsonify({"ok": False, "error": "not_configured"})
+                response.status_code = 503
+            else:
+                message = (
+                    "🆕 ЗАЯВКА С ДЕМО-САЙТА\\n\\n"
+                    f"👤 Имя: {name}\\n"
+                    f"☎️ Телефон: {phone}\\n"
+                    f"🚘 Направление: {service or 'Не выбрано'}\\n"
+                    f"🧾 Услуги: {', '.join(subservices) if subservices else 'Не указаны'}\\n"
+                    f"💬 Комментарий: {note or 'Нет'}"
+                )
+                payload = urllib.parse.urlencode({"chat_id": chat_id, "text": message}).encode("utf-8")
+                telegram_request = urllib.request.Request(
+                    f"https://api.telegram.org/bot{token}/sendMessage",
+                    data=payload,
+                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                    method="POST",
+                )
+                try:
+                    with urllib.request.urlopen(telegram_request, timeout=10) as result:
+                        telegram_result = json.loads(result.read().decode("utf-8"))
+                    if not telegram_result.get("ok"):
+                        raise RuntimeError("Telegram API rejected the message")
+                    response = jsonify({"ok": True})
+                except Exception:
+                    logger.exception("Could not forward website lead to Telegram")
+                    response = jsonify({"ok": False, "error": "delivery_failed"})
+                    response.status_code = 502
+
+    response.headers["Access-Control-Allow-Origin"] = allowed_origin
+    response.headers["Vary"] = "Origin"
+    return response
 
 
 def main_menu():
@@ -403,6 +480,10 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text("/start — главное меню\n/help — помощь")
 
 
+async def myid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.effective_message.reply_text(f"Твой Telegram ID: `{update.effective_chat.id}`", parse_mode="Markdown")
+
+
 async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global LIVE_LEADS, LAST_REFRESH
     query = update.callback_query
@@ -675,6 +756,7 @@ def main():
     application = Application.builder().token(token).build()
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("help", help_command))
+    application.add_handler(CommandHandler("myid", myid_command))
     application.add_handler(CallbackQueryHandler(safe_button_handler))
     application.run_polling(allowed_updates=Update.ALL_TYPES)
 
